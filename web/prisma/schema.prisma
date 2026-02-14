@@ -1,0 +1,207 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CLIENT
+  EXPERT
+  ADMIN
+}
+
+enum SessionStatus {
+  PENDING
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  REFUNDED
+  FAILED
+}
+
+enum ExpertCategory {
+  PROGRAMMING
+  VIBE_CODING
+  STOCK_MARKET
+  FINANCIAL_ADVISORY
+  BUSINESS
+  MARKETING
+  DESIGN
+  LEGAL
+  OTHER
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  phone         String?   @unique
+  name          String
+  avatarUrl     String?
+  role          UserRole  @default(CLIENT)
+  passwordHash  String?
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Expert-specific fields (populated when role = EXPERT)
+  expertProfile ExpertProfile?
+
+  // Sessions as client
+  clientSessions Session[] @relation("ClientSessions")
+
+  // Reviews written
+  reviewsWritten Review[] @relation("ReviewAuthor")
+
+  // Auth accounts (OAuth)
+  accounts Account[]
+  sessions AuthSession[]
+
+  @@map("users")
+}
+
+model ExpertProfile {
+  id              String         @id @default(cuid())
+  userId          String         @unique
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bio             String
+  categories      ExpertCategory[]
+  pricePerMinute  Float          // Price in ILS (shekels) per minute
+  currency        String         @default("ILS")
+  isAvailable     Boolean        @default(false)
+  isVerified      Boolean        @default(false)
+  rating          Float          @default(0)
+  totalSessions   Int            @default(0)
+  totalMinutes    Int            @default(0)
+  stripeAccountId String?        // Stripe Connect account for payouts
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  // Sessions as expert
+  sessions Session[]
+
+  // Reviews received
+  reviews Review[]
+
+  @@map("expert_profiles")
+}
+
+model Session {
+  id              String        @id @default(cuid())
+  clientId        String
+  client          User          @relation("ClientSessions", fields: [clientId], references: [id])
+  expertProfileId String
+  expertProfile   ExpertProfile @relation(fields: [expertProfileId], references: [id])
+
+  status          SessionStatus @default(PENDING)
+  startedAt       DateTime?
+  endedAt         DateTime?
+  totalMinutes    Float         @default(0)
+  totalPrice      Float         @default(0)
+  pricePerMinute  Float         // Snapshot of expert's rate at session start
+
+  // Communication type
+  hasChat         Boolean       @default(true)
+  hasVoice        Boolean       @default(false)
+  hasVideo        Boolean       @default(false)
+
+  // Room identifiers for real-time
+  chatRoomId      String?
+  videoRoomId     String?
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  messages  Message[]
+  payment   Payment?
+
+  @@map("sessions")
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  senderId  String
+  content   String
+  createdAt DateTime @default(now())
+
+  @@map("messages")
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  sessionId         String        @unique
+  session           Session       @relation(fields: [sessionId], references: [id])
+  amount            Float
+  currency          String        @default("ILS")
+  status            PaymentStatus @default(PENDING)
+  stripePaymentId   String?
+  stripeIntentId    String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@map("payments")
+}
+
+model Review {
+  id              String        @id @default(cuid())
+  authorId        String
+  author          User          @relation("ReviewAuthor", fields: [authorId], references: [id])
+  expertProfileId String
+  expertProfile   ExpertProfile @relation(fields: [expertProfileId], references: [id])
+  rating          Int           // 1-5
+  comment         String?
+  createdAt       DateTime      @default(now())
+
+  @@map("reviews")
+}
+
+// NextAuth models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model AuthSession {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("auth_sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
